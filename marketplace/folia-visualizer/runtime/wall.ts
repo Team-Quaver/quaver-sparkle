@@ -145,6 +145,75 @@ export const layoutLattice = (
 };
 
 /**
+ * 某个实例展开后的实际矩形（6×6 卡片 + 同块其余 11 张让位）。
+ * 取不到让位表时退回实例自己的矩形。
+ */
+export const expandedRectOf = (
+    geometry: WorldGeometry,
+    total: number,
+    active: WallInstance,
+): WorldRect => layoutExpandedBlock(geometry, total, active).get(active.instanceId) ?? active;
+
+/**
+ * 在无限重复的墙里，找离焦点最近的「指定队列下标」海报。
+ *
+ * 墙按 cell 周期重复；同一种队列下标在不同 repeat 里会出现很多次，同块模板也可能有
+ * 多张（队列很短时）。切歌/跳转时选最近的那一张，相机才有连续的滑动方向，而不是
+ * 凭空跳到墙的另一头。`focusX/focusY` 是世界坐标里的旧焦点（通常是上一张展开卡中心）。
+ */
+export const nearestInstanceForSong = (
+    geometry: WorldGeometry,
+    total: number,
+    queueIndex: number,
+    focusX: number,
+    focusY: number,
+): WallInstance | null => {
+    if (total <= 0) return null;
+
+    const target = ((queueIndex % total) + total) % total;
+    let best: WallInstance | null = null;
+    let bestDistance = Infinity;
+
+    for (let localRow = 0; localRow < geometry.blockRows; localRow++) {
+        for (let localColumn = 0; localColumn < geometry.blocksPerRow; localColumn++) {
+            const blockInCell = localRow * geometry.blocksPerRow + localColumn;
+
+            for (let slotIndex = 0; slotIndex < SLOTS_PER_BLOCK; slotIndex++) {
+                const cellSlot = blockInCell * SLOTS_PER_BLOCK + slotIndex;
+
+                if (cellSlot % total !== target) continue;
+
+                const base = buildInstance(geometry, total, localColumn, localRow, slotIndex);
+
+                if (!base) continue;
+                const repeatX = Math.round((focusX - (base.x + base.width / 2)) / geometry.cellWidth);
+                const repeatY = Math.round((focusY - (base.y + base.height / 2)) / geometry.cellHeight);
+                const candidate = buildInstance(
+                    geometry,
+                    total,
+                    localColumn + repeatX * geometry.blocksPerRow,
+                    localRow + repeatY * geometry.blockRows,
+                    slotIndex,
+                );
+
+                if (!candidate) continue;
+                const rect = expandedRectOf(geometry, total, candidate);
+                const dx = rect.x + rect.width / 2 - focusX;
+                const dy = rect.y + rect.height / 2 - focusY;
+                const distance = dx * dx + dy * dy;
+
+                if (distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+        }
+    }
+
+    return best;
+};
+
+/**
  * 某个实例展开时的让位表：同一块里的 12 张重新齿轮，块占位不变（原版 layoutExpandedBlock）。
  * 返回 instanceId → 新矩形。
  */
